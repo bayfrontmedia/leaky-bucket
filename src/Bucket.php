@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpPluralMixedCanBeReplacedWithArrayInspection */
 
 namespace Bayfront\LeakyBucket;
 
@@ -9,15 +9,27 @@ class Bucket
 
     protected string $id; // Bucket ID
     protected AdapterInterface $storage; // AdapterInterface
-    protected array $settings;
-    protected mixed $bucket; // This bucket
 
     /**
-     * Throttle constructor.
+     * @var array<string, int>
+     */
+    protected array $settings;
+
+    /**
+     * This bucket.
+     *
+     * Always contains the keys "drops" (float) and "time" (int), and optionally "data" (array).
+     *
+     * @var array<mixed>
+     */
+    protected mixed $bucket;
+
+    /**
+     * Bucket constructor.
      *
      * @param string $id
      * @param AdapterInterface $storage
-     * @param array $settings
+     * @param array<string, mixed> $settings
      * @throws BucketException
      * @throws AdapterException
      */
@@ -27,43 +39,63 @@ class Bucket
         $this->id = $id;
         $this->storage = $storage;
 
-        $default_settings = [
-            'capacity' => 10,
-            'leak' => 10
-        ];
+        $capacity = array_key_exists('capacity', $settings) ? $settings['capacity'] : 10;
+        $leak = array_key_exists('leak', $settings) ? $settings['leak'] : 10;
 
-        $this->settings = array_merge($default_settings, Arr::only($settings, array_keys($default_settings)));
-
-        foreach ($this->settings as $v) {
-
-            if (!is_int($v)) {
-                throw new BucketException('Invalid bucket configuration for bucket ID: ' . $id);
-            }
-
+        if (!is_int($capacity) || !is_int($leak)) {
+            throw new BucketException('Invalid bucket configuration for bucket ID: ' . $id);
         }
+
+        $this->settings = [
+            'capacity' => $capacity,
+            'leak' => $leak
+        ];
 
         if ($this->exists()) {
 
             /* @throws AdapterException */
-            $this->bucket = json_decode($this->storage->read($id), true);
+            $bucket = json_decode($this->storage->read($id), true);
+
+            if (!is_array($bucket)
+                || !isset($bucket['drops'], $bucket['time'])
+                || !is_numeric($bucket['drops'])
+                || !is_numeric($bucket['time'])) {
+                throw new BucketException('Invalid bucket contents for bucket ID: ' . $id);
+            }
 
             /*
-             * See save() for why the number of drops are converted
+             * See save() for why the number of drops are stored as a string
              */
 
-            $this->bucket['drops'] = (float)$this->bucket['drops'];
+            $bucket['drops'] = (float)$bucket['drops'];
+            $bucket['time'] = (int)$bucket['time'];
+
+            $this->bucket = $bucket;
 
         } else {
             $this->reset();
         }
 
-        if (Arr::isMissing($this->bucket, [
-            'drops',
-            'time'
-        ])) {
-            throw new BucketException('Invalid bucket contents for bucket ID: ' . $id);
-        }
+    }
 
+    /**
+     * Returns the number of drops in the bucket.
+     *
+     * @return float
+     */
+    private function getDrops(): float
+    {
+        return is_int($this->bucket['drops']) || is_float($this->bucket['drops']) ? (float)$this->bucket['drops'] : 0.0;
+    }
+
+    /**
+     * Returns the bucket's timestamp.
+     *
+     * @return int
+     */
+    private function getTime(): int
+    {
+        return is_int($this->bucket['time']) ? $this->bucket['time'] : 0;
     }
 
     /*
@@ -76,6 +108,8 @@ class Bucket
      * Checks if this bucket ID already exists in storage.
      *
      * @return bool
+     * @throws AdapterException (Only thrown by adapters which are unable to check existence)
+     * @noinspection PhpDocRedundantThrowsInspection
      */
     public function exists(): bool
     {
@@ -92,14 +126,23 @@ class Bucket
     {
 
         /*
-         * The number of drops are converted to a string to prevent
+         * The number of drops are stored as a string to prevent
          * extremely long decimal places due to the way PHP works with
          * json_encode and serialize_precision.
+         *
+         * Only the stored copy is converted, so the drops remain a float in memory.
          */
 
-        $this->bucket['drops'] = (string)round($this->bucket['drops'], 4);
+        $bucket = $this->bucket;
+        $bucket['drops'] = (string)round($this->getDrops(), 4);
 
-        $this->storage->save($this->id, json_encode($this->bucket));
+        $contents = json_encode($bucket, JSON_INVALID_UTF8_SUBSTITUTE);
+
+        if (false === $contents) {
+            throw new AdapterException('Unable to save bucket (' . $this->id . '): ' . json_last_error_msg());
+        }
+
+        $this->storage->save($this->id, $contents);
 
         return $this;
 
@@ -108,7 +151,7 @@ class Bucket
     /**
      * Returns entire bucket contents.
      *
-     * @return array
+     * @return array<mixed>
      */
     public function get(): array
     {
@@ -124,7 +167,7 @@ class Bucket
     {
 
         $this->bucket = [
-            'drops' => 0,
+            'drops' => 0.0,
             'time' => time()
         ];
 
@@ -174,7 +217,7 @@ class Bucket
      */
     public function getCapacityUsed(): float
     {
-        return $this->bucket['drops'];
+        return $this->getDrops();
     }
 
     /**
@@ -186,14 +229,14 @@ class Bucket
     {
 
         if ($this->isFull()) {
-            return 0;
+            return 0.0;
         }
 
         return $this->settings['capacity'] - $this->getCapacityUsed();
     }
 
     /**
-     * Checks if bucket has the capacity fo fill by a given number of drops.
+     * Checks if bucket has the capacity to fill by a given number of drops.
      *
      * @param int $drops
      * @return bool
@@ -215,12 +258,21 @@ class Bucket
 
     /**
      * Returns the number of seconds required to leak one drop.
+     * Returns INF if the bucket does not leak.
      *
      * @return float
      */
     public function getSecondsPerDrop(): float
     {
-        return 1 / $this->getLeakPerSecond();
+
+        $leak_per_second = $this->getLeakPerSecond();
+
+        if (0.0 === $leak_per_second) {
+            return INF;
+        }
+
+        return 1 / $leak_per_second;
+
     }
 
     /**
@@ -233,13 +285,11 @@ class Bucket
     public function getSecondsUntilCapacity(int $drops = 1): float
     {
 
-        $remaining = $this->getCapacityRemaining();
+        $overage = ($this->getCapacityUsed() + abs($drops)) - $this->getCapacity();
 
-        if ($remaining > $drops) {
-            return 0;
+        if ($overage <= 0) {
+            return 0.0;
         }
-
-        $overage = ($this->getCapacityUsed() + $drops) - $this->getCapacity();
 
         return $this->getSecondsPerDrop() * $overage;
 
@@ -252,7 +302,13 @@ class Bucket
      */
     public function getSecondsUntilEmpty(): float
     {
+
+        if ($this->getCapacityUsed() <= 0) {
+            return 0.0;
+        }
+
         return $this->getCapacityUsed() * $this->getSecondsPerDrop();
+
     }
 
     /**
@@ -279,7 +335,7 @@ class Bucket
      */
     public function getLastTime(): int
     {
-        return $this->bucket['time'];
+        return $this->getTime();
     }
 
     /*
@@ -306,7 +362,7 @@ class Bucket
             throw new BucketException('Unable to fill ' . abs($drops) . ' drops to bucket (' . $this->id . '): Not enough capacity');
         }
 
-        $this->bucket['drops'] += abs($drops); // Force positive integer
+        $this->bucket['drops'] = $this->getDrops() + abs($drops); // Force positive integer
         $this->bucket['time'] = time();
 
         return $this;
@@ -320,7 +376,7 @@ class Bucket
      */
 
     /**
-     * Updates the bucket by calculating how many drops to leak since it's last timestamp.
+     * Updates the bucket by calculating how many drops to leak since its last timestamp.
      *
      * @return self
      */
@@ -329,14 +385,14 @@ class Bucket
 
         $now = time();
 
-        $elapsed_secs = $now - $this->bucket['time']; // Seconds since last update
+        $elapsed_secs = max(0, $now - $this->getTime()); // Seconds since last update (never negative)
 
         $leakage = $elapsed_secs * $this->getLeakPerSecond(); // How much the bucket needs to leak
 
-        if ($leakage > $this->bucket['drops']) { // Do not leak under 0
-            $this->bucket['drops'] = 0;
+        if ($leakage > $this->getDrops()) { // Do not leak under 0
+            $this->bucket['drops'] = 0.0;
         } else {
-            $this->bucket['drops'] = $this->bucket['drops'] - $leakage;
+            $this->bucket['drops'] = $this->getDrops() - $leakage;
         }
 
         $this->bucket['time'] = $now;
@@ -354,10 +410,10 @@ class Bucket
     public function spill(int $drops = 1): self
     {
 
-        $total = $this->bucket['drops'] - abs($drops); // Force positive integer
+        $total = $this->getDrops() - abs($drops); // Force positive integer
 
         if ($total < 0) {
-            $total = 0;
+            $total = 0.0;
         }
 
         $this->bucket['drops'] = $total;
@@ -375,8 +431,8 @@ class Bucket
     public function overflow(): self
     {
 
-        if ($this->bucket['drops'] > $this->settings['capacity']) {
-            $this->bucket['drops'] = $this->settings['capacity'];
+        if ($this->getDrops() > $this->settings['capacity']) {
+            $this->bucket['drops'] = (float)$this->settings['capacity'];
         }
 
         return $this;
@@ -391,7 +447,7 @@ class Bucket
     public function dump(): self
     {
 
-        $this->bucket['drops'] = 0;
+        $this->bucket['drops'] = 0.0;
         $this->bucket['time'] = time();
 
         return $this;

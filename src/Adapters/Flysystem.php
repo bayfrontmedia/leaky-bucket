@@ -6,8 +6,6 @@ use Bayfront\LeakyBucket\AdapterException;
 use Bayfront\LeakyBucket\AdapterInterface;
 use League\Flysystem\Filesystem;
 use League\Flysystem\FilesystemException;
-use League\Flysystem\UnableToDeleteFile;
-use League\Flysystem\UnableToReadFile;
 
 class Flysystem implements AdapterInterface
 {
@@ -22,9 +20,24 @@ class Flysystem implements AdapterInterface
         $this->root = '/' . trim($root, '/'); // Trim slashes
     }
 
+    /**
+     * Returns the filename for a bucket ID.
+     *
+     * IDs containing a path separator or null byte are hashed,
+     * so that buckets can never be stored outside the root directory.
+     *
+     * @param string $id
+     * @return string
+     */
     protected function _getFilename(string $id): string
     {
+
+        if (false !== strpbrk($id, "/\\\0")) {
+            $id = sha1($id);
+        }
+
         return 'bucket-' . $id . '.json';
+
     }
 
     /**
@@ -38,7 +51,7 @@ class Flysystem implements AdapterInterface
     {
 
         try {
-            return $this->storage->has($this->root . '/' . $this->_getFilename($id));
+            return $this->storage->fileExists($this->root . '/' . $this->_getFilename($id));
         } catch (FilesystemException $e) {
             throw new AdapterException($e->getMessage(), 0, $e);
         }
@@ -76,7 +89,7 @@ class Flysystem implements AdapterInterface
 
         try {
             return $this->storage->read($this->root . '/' . $this->_getFilename($id));
-        } catch (FilesystemException|UnableToReadFile $e) {
+        } catch (FilesystemException $e) {
             throw new AdapterException($e->getMessage(), 0, $e);
         }
 
@@ -94,7 +107,7 @@ class Flysystem implements AdapterInterface
 
         try {
             $this->storage->delete($this->root . '/' . $this->_getFilename($id));
-        } catch (FilesystemException|UnableToDeleteFile $e) {
+        } catch (FilesystemException $e) {
             throw new AdapterException($e->getMessage(), 0, $e);
         }
 

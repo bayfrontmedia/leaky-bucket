@@ -15,9 +15,35 @@ class Local implements AdapterInterface
         $this->root = '/' . trim($root, '/'); // Trim slashes
     }
 
+    /**
+     * Returns the filename for a bucket ID.
+     *
+     * IDs containing a path separator or null byte are hashed,
+     * so that buckets can never be stored outside the root directory.
+     *
+     * @param string $id
+     * @return string
+     */
     protected function _getFilename(string $id): string
     {
+
+        if (false !== strpbrk($id, "/\\\0")) {
+            $id = sha1($id);
+        }
+
         return 'bucket-' . $id . '.json';
+
+    }
+
+    /**
+     * Returns the full path to a bucket file.
+     *
+     * @param string $id
+     * @return string
+     */
+    protected function _getPath(string $id): string
+    {
+        return $this->root . '/' . $this->_getFilename($id);
     }
 
     /**
@@ -28,11 +54,14 @@ class Local implements AdapterInterface
      */
     public function exists(string $id): bool
     {
-        return file_exists($this->root . '/' . $this->_getFilename($id));
+        return file_exists($this->_getPath($id));
     }
 
     /**
      * Save bucket.
+     *
+     * The bucket is written to a temporary file which is then renamed,
+     * so a bucket is never read while partially written.
      *
      * @param string $id
      * @param string $contents
@@ -42,21 +71,24 @@ class Local implements AdapterInterface
     public function save(string $id, string $contents): void
     {
 
-        $dirname = dirname($this->root . '/' . $this->_getFilename($id));
+        $file = $this->_getPath($id);
 
-        if (!is_dir($dirname)) {
+        $dirname = dirname($file);
 
-            $dir = mkdir($dirname, 0755, true);
+        // Another process may create the directory at the same time
 
-            if (false === $dir) {
-                throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
-            }
-
+        if (!is_dir($dirname) && !@mkdir($dirname, 0755, true) && !is_dir($dirname)) {
+            throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
         }
 
-        $write = file_put_contents($this->root . '/' . $this->_getFilename($id), $contents);
+        $tmp = $file . '.' . uniqid('', true) . '.tmp';
 
-        if (false === $write) {
+        if (false === @file_put_contents($tmp, $contents)) {
+            throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
+        }
+
+        if (!@rename($tmp, $file)) {
+            @unlink($tmp);
             throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
         }
 
@@ -72,7 +104,9 @@ class Local implements AdapterInterface
     public function read(string $id): string
     {
 
-        $read = file_get_contents($this->root . '/' . $this->_getFilename($id));
+        $file = $this->_getPath($id);
+
+        $read = is_file($file) ? @file_get_contents($file) : false;
 
         if ($read) {
             return $read;
@@ -92,9 +126,9 @@ class Local implements AdapterInterface
     public function delete(string $id): void
     {
 
-        $delete = unlink($this->root . '/' . $this->_getFilename($id));
+        $file = $this->_getPath($id);
 
-        if ($delete) {
+        if (is_file($file) && @unlink($file)) {
             return;
         }
 

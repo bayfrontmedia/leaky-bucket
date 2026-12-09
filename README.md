@@ -9,6 +9,7 @@ Buckets can also store additional arbitrary data.
 - [Author](#author)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Tests](#tests)
 - [Usage](#usage)
 
 ## License
@@ -24,7 +25,7 @@ This project is open source and available under the [MIT License](LICENSE).
 
 ## Requirements
 
-* PHP `^8.0` (Tested up to `8.4`)
+* PHP `^8.0` (Tested up to `8.5`)
 * PDO PHP extension
 * JSON PHP extension
 
@@ -38,11 +39,19 @@ This project is open source and available under the [MIT License](LICENSE).
 composer require bayfrontmedia/leaky-bucket
 ```
 
+## Tests
+
+```shell
+composer install
+composer test
+composer analyse
+```
+
 ## Usage
 
 ### Storage adapter
 
-A `Bayfront\LeakyBucket\ApadpterInterface` must be passed to the `Bayfront\LeakyBucket\Bucket` constructor.
+A `Bayfront\LeakyBucket\AdapterInterface` must be passed to the `Bayfront\LeakyBucket\Bucket` constructor.
 There are a variety of storage adapters available, each with their own required configuration.
 
 **Flysystem**
@@ -55,6 +64,9 @@ use Bayfront\LeakyBucket\Adapters\Flysystem;
 $adapter = new Flysystem($filesystem, '/root_path');
 ```
 
+Bucket IDs containing a path separator (`/` or `\`) or null byte are stored using a hash of the ID,
+so buckets are always stored within the root path.
+
 **Local**
 
 The `Local` adapter allows you to store buckets locally using native PHP.
@@ -65,11 +77,20 @@ use Bayfront\LeakyBucket\Adapters\Local;
 $adapter = new Local('/root_path');
 ```
 
+The root path is always treated as an absolute path, so `storage/buckets` is stored at `/storage/buckets`.
+
+Bucket IDs containing a path separator (`/` or `\`) or null byte are stored using a hash of the ID,
+so buckets are always stored within the root path.
+
 **PDO**
 
 The `PDO` adapter allows you to use a `\PDO` instance for bucket storage into a database.
 
 The `PDO` adapter will create/use a table named "buckets" unless otherwise specified in the constructor.
+The table name is used in SQL queries as-is, so it must never come from user input.
+
+The `PDO` adapter uses MySQL/MariaDB syntax, and sets the `\PDO::ATTR_ERRMODE` attribute of the `\PDO` instance
+to `\PDO::ERRMODE_EXCEPTION`.
 
 ```php
 use Bayfront\LeakyBucket\Adapters\PDO;
@@ -117,7 +138,10 @@ $adapter = new \Bayfront\LeakyBucket\Adapters\Redis($redis, 'bucket:prefix:', 36
 ```
 
 The second argument allows a prefix to be defined for all bucket keys.
-The third argument allows a TTL to be defined (in seconds) for all buckets
+The third argument allows a TTL to be defined (in seconds) for all buckets.
+A TTL of `0` or less stores buckets without expiration.
+
+Errors from the Redis server are not converted, so the `Redis` adapter may throw a `RedisException`.
 
 A good TTL value can be calculated based on the bucket's capacity and leak rate.
 For example, if the capacity is 10 and the leak rate is 10 (drops per minute), the longest possible duration of a valid
@@ -171,6 +195,9 @@ if ($bucket->hasCapacity()) {
 Be sure to `leak()` the bucket before attempting to do any calculations regarding its capacity.
 Also, the `save()` method must be used to store the current bucket settings for future use.
 
+Buckets are not locked while in use, so concurrent requests using the same bucket ID
+may overwrite each other's changes when saved.
+
 ### Public methods
 
 - [exists](#exists)
@@ -214,6 +241,10 @@ Checks if this bucket ID already exists in storage.
 **Returns:**
 
 - (bool)
+
+**Throws:**
+
+`Bayfront\LeakyBucket\AdapterException` (If the adapter fails to check if the bucket exists)
 
 **Example:**
 
@@ -427,7 +458,7 @@ echo $bucket->getCapacityRemaining();
 
 **Description:**
 
-Checks if bucket has the capacity fo fill by a given number of drops.
+Checks if bucket has the capacity to fill by a given number of drops.
 
 **Parameters:**
 
@@ -474,6 +505,7 @@ echo $bucket->getLeakPerSecond();
 **Description:**
 
 Returns the number of seconds required to leak one drop.
+Returns `INF` if the bucket does not leak.
 
 **Parameters:**
 
@@ -496,7 +528,7 @@ echo $bucket->getSecondsPerDrop();
 **Description:**
 
 Returns the number of seconds until bucket has capacity for number of drops.
-Returns `0` if bucket has capacity.
+Returns `0` if bucket has capacity, or `INF` if the bucket does not leak.
 
 **Parameters:**
 
@@ -509,7 +541,7 @@ Returns `0` if bucket has capacity.
 **Example:**
 
 ```php
-echo $bucket->getSecondsPerDrop();
+echo $bucket->getSecondsUntilCapacity(5);
 ```
 
 <hr />
@@ -519,6 +551,7 @@ echo $bucket->getSecondsPerDrop();
 **Description:**
 
 Returns the number of seconds until bucket would be empty.
+Returns `INF` if the bucket is not empty and does not leak.
 
 **Parameters:**
 
@@ -628,7 +661,7 @@ try {
 
 **Description:**
 
-Updates the bucket by calculating how many drops to leak since it's last timestamp.
+Updates the bucket by calculating how many drops to leak since its last timestamp.
 
 **Parameters:**
 

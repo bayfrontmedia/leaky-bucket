@@ -1,4 +1,4 @@
-<?php
+<?php /** @noinspection PhpComposerExtensionStubsInspection */
 
 namespace Bayfront\LeakyBucket\Adapters;
 
@@ -31,7 +31,11 @@ class Redis implements AdapterInterface
      */
     public function save(string $id, string $contents): void
     {
-        $this->redis->setex($this->prefix . $id, $this->ttl, $contents);
+        if ($this->ttl > 0) {
+            $this->redis->setex($this->prefix . $id, $this->ttl, $contents);
+        } else {
+            $this->redis->set($this->prefix . $id, $contents); // No expiration
+        }
     }
 
     /**
@@ -39,7 +43,9 @@ class Redis implements AdapterInterface
      */
     public function read(string $id): string
     {
-        return $this->redis->get($this->prefix . $id);
+        $contents = $this->redis->get($this->prefix . $id);
+
+        return is_string($contents) ? $contents : '';
     }
 
     /**
