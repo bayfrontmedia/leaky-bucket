@@ -85,7 +85,7 @@ class Bucket
      */
     private function getDrops(): float
     {
-        return is_int($this->bucket['drops']) || is_float($this->bucket['drops']) ? (float)$this->bucket['drops'] : 0.0;
+        return is_numeric($this->bucket['drops']) ? (float)$this->bucket['drops'] : 0.0;
     }
 
     /**
@@ -95,7 +95,7 @@ class Bucket
      */
     private function getTime(): int
     {
-        return is_int($this->bucket['time']) ? $this->bucket['time'] : 0;
+        return is_numeric($this->bucket['time']) ? (int)$this->bucket['time'] : 0;
     }
 
     /*

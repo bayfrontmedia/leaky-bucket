@@ -320,6 +320,27 @@ class BucketTest extends TestCase
 
     }
 
+    public function testSubclassNumericStringsAreUsed(): void
+    {
+
+        $bucket = new class('id', $this->adapter) extends Bucket {
+
+            public function setRaw(string $drops, string $time): void
+            {
+                $this->bucket['drops'] = $drops;
+                $this->bucket['time'] = $time;
+            }
+
+        };
+
+        $bucket->setRaw('5', '100');
+
+        $this->assertSame(5.0, $bucket->getCapacityUsed());
+        $this->assertSame(100, $bucket->getLastTime());
+        $this->assertSame(6.0, $bucket->fill()->getCapacityUsed());
+
+    }
+
     /*
      * ############################################################
      * Leaking

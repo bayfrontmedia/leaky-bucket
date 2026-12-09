@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Updated dependencies: `league/flysystem` to `^3.36` (requires PHP `8.0.2` or later)
+and `bayfrontmedia/php-array-helpers` to `^2.3`.
 - The number of drops remains a float in memory after the bucket is saved.
 - `getSecondsPerDrop`, `getSecondsUntilCapacity` and `getSecondsUntilEmpty` return `INF` instead of
 throwing a `DivisionByZeroError` when the bucket does not leak.
