@@ -12,6 +12,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Fixed` for any bug fixes.
 - `Security` in case of vulnerabilities
 
+## [2.4.0] - 2026.12.09
+
+### Added
+
+- Added PHPUnit tests, PHPStan analysis and a GitHub Actions workflow.
+
+### Changed
+
+- Updated dependencies: `league/flysystem` to `^3.36` (requires PHP `8.0.2` or later)
+and `bayfrontmedia/php-array-helpers` to `^2.3`.
+- The number of drops remains a float in memory after the bucket is saved.
+- `getSecondsPerDrop`, `getSecondsUntilCapacity` and `getSecondsUntilEmpty` return `INF` instead of
+throwing a `DivisionByZeroError` when the bucket does not leak.
+- `getSecondsUntilCapacity` uses the absolute number of drops, the same as `hasCapacity`.
+- The `Flysystem` adapter checks if a bucket exists using `fileExists` instead of `has`.
+- The `PDO` adapter checks if a bucket exists without reading its contents.
+- The `Redis` adapter stores buckets without expiration when the TTL is `0` or less.
+- The `Local` adapter writes buckets using an exclusive lock and reads them using a shared lock,
+so a bucket is never read while partially written.
+
+### Fixed
+
+- Fixed `leak` adding drops when the bucket's timestamp is in the future.
+- Fixed `save` storing an empty bucket when its data contains invalid UTF-8,
+which is now substituted. An `AdapterException` is thrown if the bucket cannot be encoded.
+- Fixed the constructor throwing an `Error` or using a default number of drops for invalid bucket contents
+instead of throwing a `BucketException`.
+- Fixed the `PDO` adapter failing to save when emulated prepares are disabled.
+- Fixed the `Local` adapter raising warnings when reading or deleting a missing bucket,
+and when the directory is created at the same time by another process.
+
+### Security
+
+- Bucket IDs containing a path separator or null byte are hashed by the `Local` and `Flysystem` adapters,
+so buckets can no longer be read, written or deleted outside the root path.
+
 ## [2.3.0] - 2026.01.13
 
 ### Added

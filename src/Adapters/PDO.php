@@ -85,13 +85,17 @@ class PDO implements AdapterInterface
 
         try {
 
-            if (!$this->read($id)) {
-                return false;
-            } else {
-                return true;
-            }
+            // Empty contents are treated as non-existent
 
-        } catch (AdapterException) {
+            $stmt = $this->pdo->prepare("SELECT 1 FROM $this->table WHERE id = :id AND contents <> '' LIMIT 1");
+
+            $stmt->execute([
+                ':id' => $id
+            ]);
+
+            return false !== $stmt->fetchColumn();
+
+        } catch (PDOException) {
             return false;
         }
 
@@ -110,11 +114,12 @@ class PDO implements AdapterInterface
 
         try {
 
-            $stmt = $this->pdo->prepare("INSERT INTO $this->table (id, contents) values (:id, :contents) ON DUPLICATE KEY UPDATE contents=:contents");
+            $stmt = $this->pdo->prepare("INSERT INTO $this->table (id, contents) values (:id, :contents) ON DUPLICATE KEY UPDATE contents = :contents_update");
 
             $stmt->execute([
                 ':id' => $id,
-                ':contents' => $contents
+                ':contents' => $contents,
+                ':contents_update' => $contents
             ]);
 
         } catch (PDOException $e) {
@@ -141,7 +146,9 @@ class PDO implements AdapterInterface
                 ':id' => $id
             ]);
 
-            return $stmt->fetchColumn();
+            $contents = $stmt->fetchColumn();
+
+            return is_string($contents) ? $contents : '';
 
         } catch (PDOException $e) {
             throw new AdapterException('Unable to read (' . $id . ')', 0, $e);
