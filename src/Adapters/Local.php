@@ -60,8 +60,8 @@ class Local implements AdapterInterface
     /**
      * Save bucket.
      *
-     * The bucket is written to a temporary file which is then renamed,
-     * so a bucket is never read while partially written.
+     * The bucket is written using an exclusive lock, so a bucket is never read while partially written.
+     * If the filesystem does not support locking, the bucket is written without a lock.
      *
      * @param string $id
      * @param string $contents
@@ -81,14 +81,8 @@ class Local implements AdapterInterface
             throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
         }
 
-        $tmp = $file . '.' . uniqid('', true) . '.tmp';
-
-        if (false === @file_put_contents($tmp, $contents)) {
-            throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
-        }
-
-        if (!@rename($tmp, $file)) {
-            @unlink($tmp);
+        if (false === @file_put_contents($file, $contents, LOCK_EX)
+            && false === @file_put_contents($file, $contents)) {
             throw new AdapterException('Unable to save (' . $this->_getFilename($id) . ')');
         }
 
@@ -96,6 +90,9 @@ class Local implements AdapterInterface
 
     /**
      * Read contents of bucket.
+     *
+     * The bucket is read using a shared lock, so it is never read while partially written.
+     * If the filesystem does not support locking, the bucket is read without a lock.
      *
      * @param string $id
      * @return string
@@ -106,7 +103,23 @@ class Local implements AdapterInterface
 
         $file = $this->_getPath($id);
 
-        $read = is_file($file) ? @file_get_contents($file) : false;
+        $read = false;
+
+        $handle = is_file($file) ? @fopen($file, 'rb') : false;
+
+        if (false !== $handle) {
+
+            $locked = @flock($handle, LOCK_SH);
+
+            $read = @stream_get_contents($handle);
+
+            if ($locked) {
+                flock($handle, LOCK_UN);
+            }
+
+            fclose($handle);
+
+        }
 
         if ($read) {
             return $read;

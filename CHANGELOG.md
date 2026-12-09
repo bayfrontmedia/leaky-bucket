@@ -27,7 +27,7 @@ throwing a `DivisionByZeroError` when the bucket does not leak.
 - The `Flysystem` adapter checks if a bucket exists using `fileExists` instead of `has`.
 - The `PDO` adapter checks if a bucket exists without reading its contents.
 - The `Redis` adapter stores buckets without expiration when the TTL is `0` or less.
-- The `Local` adapter writes buckets to a temporary file which is then renamed,
+- The `Local` adapter writes buckets using an exclusive lock and reads them using a shared lock,
 so a bucket is never read while partially written.
 
 ### Fixed
